@@ -1,0 +1,88 @@
+---
+// Bloqueos puntuales (vacaciones, permisos, feriados) y descansos semanales.
+import PanelLayout from '../../layouts/PanelLayout.astro';
+import { barbersForStaff } from '../../lib/repositories/panel';
+import { limaDate, shortDay, time, WEEKDAYS } from '../../lib/format';
+import { hourLabel } from '../../lib/repositories/catalog';
+
+const db = Astro.locals.db!;
+const staff = Astro.locals.staff!;
+const isAdmin = staff.role === 'admin';
+const [barbers, blocks, breaks] = await Promise.all([
+  barbersForStaff(db),
+  db.select<{ id: string; barber_id: string | null; kind: string; starts_at: string; ends_at: string; reason: string | null }>('time_off', {
+    filters: [['ends_at', 'gt', new Date().toISOString()]], order: [['starts_at', 'asc']], limit: 100,
+  }),
+  db.select<{ id: string; barber_id: string; weekday: number; start_time: string; end_time: string; label: string | null }>('barber_breaks', { order: [['weekday', 'asc'], ['start_time', 'asc']] }),
+]);
+const manageable = barbers.filter((b) => b.is_active && (isAdmin || b.id === staff.barberId));
+const name = (id: string | null) => (id ? barbers.find((b) => b.id === id)?.display_name ?? '—' : 'Todo el local');
+const kinds: Record<string, string> = { block: 'Bloqueo', vacation: 'Vacaciones', holiday: 'Feriado o cierre' };
+const canDelete = (barberId: string | null) => isAdmin || (barberId !== null && barberId === staff.barberId);
+const today = limaDate();
+---
+<PanelLayout title="Bloqueos y descansos" active="bloqueos">
+  <div class="cabeza"><h1>Bloqueos y descansos</h1></div>
+  <p class="secundario" style="max-width: 64ch">Un bloqueo quita esos horarios de la web al instante. Las citas que ya existían en ese rango no se borran: revísalas en Reservas.</p>
+
+  <div class="fila">
+    <section class="tarjeta grande" aria-labelledby="t-nuevo">
+      <h2 id="t-nuevo">Nuevo bloqueo</h2>
+      <form class="formulario" method="post" action="/api/panel/bloqueo">
+        <input type="hidden" name="action" value="create" />
+        <div class="campo"><label for="b-quien">¿A quién afecta?</label>
+          <select id="b-quien" name="barber">
+            {manageable.map((b) => <option value={b.id} selected={b.id === staff.barberId}>{b.display_name}</option>)}
+            {isAdmin && <option value="">Todo el local</option>}
+          </select></div>
+        <div class="campo"><label for="b-tipo">Tipo</label>
+          <select id="b-tipo" name="kind"><option value="block">Bloqueo (permiso, trámite…)</option><option value="vacation">Vacaciones</option>{isAdmin && <option value="holiday">Feriado o cierre del local</option>}</select></div>
+        <div class="campo"><label for="b-di">Desde (fecha)</label><input id="b-di" name="startDate" type="date" value={today} required /></div>
+        <div class="campo"><label for="b-hi">Desde (hora)</label><input id="b-hi" name="startTime" type="time" step="300" value="14:00" required /></div>
+        <div class="campo"><label for="b-df">Hasta (fecha)</label><input id="b-df" name="endDate" type="date" value={today} required /></div>
+        <div class="campo"><label for="b-hf">Hasta (hora)</label><input id="b-hf" name="endTime" type="time" step="300" value="15:00" required /></div>
+        <div class="campo ancho"><label for="b-motivo">Motivo <span class="secundario">(opcional, solo lo ve el equipo)</span></label><input id="b-motivo" name="reason" maxlength="200" /></div>
+        <div class="ancho"><button class="btn" type="submit">Bloquear</button></div>
+      </form>
+    </section>
+
+    <section class="tarjeta chica" aria-labelledby="t-desc" style="display: block">
+      <h2 id="t-desc">Descansos semanales</h2>
+      <p class="secundario" style="font-size: .875rem">Se repiten cada semana, por ejemplo el refrigerio.</p>
+      {breaks.length === 0 ? <p class="secundario" style="margin-top: 12px">No hay descansos registrados.</p> : breaks.map((br) => (
+        <div class="lista-item" style="display: flex; justify-content: space-between; gap: 12px; align-items: center">
+          <div><p><strong>{WEEKDAYS[br.weekday]}</strong> {hourLabel(br.start_time)} – {hourLabel(br.end_time)}</p><p>{name(br.barber_id)}{br.label && ` · ${br.label}`}</p></div>
+          {canDelete(br.barber_id) && <form method="post" action="/api/panel/bloqueo"><input type="hidden" name="action" value="delete-break" /><input type="hidden" name="id" value={br.id} /><button class="btn btn--borde" type="submit" data-confirm="¿Quitar este descanso?">Quitar</button></form>}
+        </div>
+      ))}
+      {manageable.length > 0 && (
+        <form class="formulario" method="post" action="/api/panel/bloqueo" style="margin-top: 16px">
+          <input type="hidden" name="action" value="create-break" />
+          <div class="campo"><label for="d-barbero">Barbero</label><select id="d-barbero" name="barber">{manageable.map((b) => <option value={b.id}>{b.display_name}</option>)}</select></div>
+          <div class="campo"><label for="d-dia">Día</label><select id="d-dia" name="weekday">{[1, 2, 3, 4, 5, 6, 7].map((d) => <option value={d}>{WEEKDAYS[d]}</option>)}</select></div>
+          <div class="campo"><label for="d-ini">Desde</label><input id="d-ini" name="start" type="time" step="300" value="17:00" required /></div>
+          <div class="campo"><label for="d-fin">Hasta</label><input id="d-fin" name="end" type="time" step="300" value="17:30" required /></div>
+          <div class="campo ancho"><label for="d-et">Etiqueta</label><input id="d-et" name="label" maxlength="40" placeholder="Refrigerio" /></div>
+          <div class="ancho"><button class="btn btn--borde" type="submit">Agregar descanso</button></div>
+        </form>
+      )}
+    </section>
+  </div>
+
+  <section class="tarjeta" aria-labelledby="t-lista">
+    <h2 id="t-lista">Próximos bloqueos</h2>
+    {blocks.length === 0 ? <p class="vacio">No hay bloqueos programados.</p> : (
+      <div class="tabla-caja"><table class="tabla">
+        <thead><tr><th scope="col">Desde</th><th scope="col">Hasta</th><th scope="col">Afecta a</th><th scope="col">Tipo</th><th scope="col">Motivo</th><th scope="col"><span class="solo-lector">Acciones</span></th></tr></thead>
+        <tbody>{blocks.map((b) => (
+          <tr>
+            <td class="mayuscula">{shortDay(b.starts_at)}, {time(b.starts_at)}</td>
+            <td class="mayuscula">{shortDay(b.ends_at)}, {time(b.ends_at)}</td>
+            <td>{name(b.barber_id)}</td><td>{kinds[b.kind]}</td><td class="secundario">{b.reason ?? '—'}</td>
+            <td>{canDelete(b.barber_id) && <form method="post" action="/api/panel/bloqueo"><input type="hidden" name="action" value="delete" /><input type="hidden" name="id" value={b.id} /><button class="btn btn--borde" type="submit" data-confirm="¿Quitar este bloqueo? Esos horarios volverán a ofrecerse en la web.">Quitar</button></form>}</td>
+          </tr>
+        ))}</tbody>
+      </table></div>
+    )}
+  </section>
+</PanelLayout>

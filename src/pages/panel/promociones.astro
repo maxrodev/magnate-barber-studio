@@ -1,0 +1,89 @@
+---
+// Promociones autogestionables: el estado efectivo (programada, expirada…)
+// lo calcula la vista promotions_admin a partir del estado y las fechas.
+import PanelLayout from '../../layouts/PanelLayout.astro';
+import { servicesForStaff } from '../../lib/repositories/panel';
+import { limaDate, limaHM, soles } from '../../lib/format';
+
+if (Astro.locals.staff!.role !== 'admin') return Astro.redirect('/panel?error=FORBIDDEN');
+const db = Astro.locals.db!;
+type P = { id: string; title: string; description: string | null; image_path: string | null; service_id: string | null; promo_price_cents: number | null;
+  status: string; starts_at: string | null; ends_at: string | null; effective_status: string; is_demo: boolean };
+const [all, services] = await Promise.all([db.select<P>('promotions_admin', { order: [['created_at', 'desc']] }), servicesForStaff(db)]);
+const LABEL: Record<string, string> = { published: 'Publicada', scheduled: 'Programada', draft: 'Borrador', expired: 'Expirada', hidden: 'Oculta' };
+const EXPLAIN: Record<string, string> = {
+  published: 'Se ve ahora en la web. Dejará de verse sola al vencer.',
+  scheduled: 'Está lista: aparecerá sola en la web en la fecha de publicación.',
+  draft: 'Solo la ve el equipo. Elige Publicar cuando esté lista.',
+  expired: 'Ya venció y no se ve en la web. Cambia la fecha de fin para reactivarla.',
+  hidden: 'Está guardada pero oculta, aunque sus fechas estén vigentes.',
+};
+const tab = Object.keys(LABEL).includes(Astro.url.searchParams.get('estado') ?? '') ? Astro.url.searchParams.get('estado')! : '';
+const list = tab ? all.filter((p) => p.effective_status === tab) : all;
+const editId = Astro.url.searchParams.get('editar');
+const sel = editId === 'nueva' ? null : all.find((p) => p.id === editId) ?? null;
+const showForm = editId === 'nueva' || !!sel;
+const d = (iso: string | null) => (iso ? limaDate(new Date(iso)) : '');
+const t = (iso: string | null) => (iso ? limaHM(iso) : '');
+const range = (p: P) => (!p.starts_at && !p.ends_at ? 'Sin fechas' : `${p.starts_at ? d(p.starts_at) : 'desde ya'} → ${p.ends_at ? d(p.ends_at) : 'sin fin'}`);
+---
+<PanelLayout title="Promociones" active="promociones">
+  <div class="cabeza">
+    <div><h1>Promociones</h1><p class="secundario" style="margin-top: 8px; max-width: 60ch">La web muestra sola las promociones publicadas y vigentes. Al llegar la fecha de fin, dejan de verse sin que hagas nada.</p></div>
+    <a class="btn" href="/panel/promociones?editar=nueva">Nueva promoción</a>
+  </div>
+
+  <nav class="pestanas" aria-label="Filtrar por estado">
+    <a href="/panel/promociones" aria-current={tab === '' ? 'page' : undefined}>Todas <span>{all.length}</span></a>
+    {Object.entries(LABEL).map(([k, v]) => <a href={`/panel/promociones?estado=${k}`} aria-current={tab === k ? 'page' : undefined}>{v} <span>{all.filter((p) => p.effective_status === k).length}</span></a>)}
+  </nav>
+
+  <div class="fila">
+    <section class="tarjeta grande" aria-label="Lista de promociones">
+      {list.length === 0 ? <p class="vacio">No hay promociones en este estado.</p> : (
+        <div class="tabla-caja"><table class="tabla">
+          <thead><tr><th scope="col">Promoción</th><th scope="col">Estado</th><th scope="col">Vigencia</th><th scope="col" class="num">Precio</th></tr></thead>
+          <tbody>{list.map((p) => (
+            <tr><td><a href={`/panel/promociones?editar=${p.id}${tab ? `&estado=${tab}` : ''}`}><strong>{p.title}</strong></a></td>
+              <td><span class={`chip chip--${p.effective_status}`}>{LABEL[p.effective_status]}</span></td>
+              <td class="secundario">{range(p)}</td><td class="num">{p.promo_price_cents !== null ? soles(p.promo_price_cents) : '—'}</td></tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </section>
+
+    {showForm && (
+      <section class="tarjeta chica" aria-labelledby="t-ed" style="display: block">
+        <h2 id="t-ed">{sel ? 'Editar promoción' : 'Nueva promoción'}</h2>
+        {sel && <p class="secundario" style="font-size: .875rem; margin-bottom: 12px"><span class={`chip chip--${sel.effective_status}`}>{LABEL[sel.effective_status]}</span> {EXPLAIN[sel.effective_status]}</p>}
+        <form class="formulario" method="post" action="/api/panel/promocion">
+          <input type="hidden" name="action" value="save" />
+          {sel && <input type="hidden" name="id" value={sel.id} />}
+          <div class="campo ancho"><label for="p-t">Título</label><input id="p-t" name="title" value={sel?.title ?? ''} minlength="2" maxlength="80" required /></div>
+          <div class="campo ancho"><label for="p-d">Descripción</label><textarea id="p-d" name="description" maxlength="600">{sel?.description ?? ''}</textarea></div>
+          <div class="campo"><label for="p-s">Servicio</label><select id="p-s" name="service"><option value="">Ninguno</option>{services.map((s) => <option value={s.id} selected={s.id === sel?.service_id}>{s.name}</option>)}</select></div>
+          <div class="campo"><label for="p-p">Precio promo (S/)</label><input id="p-p" name="price" inputmode="decimal" pattern="\d+([.,]\d{1,2})?" value={sel?.promo_price_cents != null ? String(sel.promo_price_cents / 100) : ''} /></div>
+          <div class="campo"><label for="p-i">Se publica el</label><input id="p-i" name="startDate" type="date" value={d(sel?.starts_at ?? null)} /></div>
+          <div class="campo"><label for="p-ih">a las</label><input id="p-ih" name="startTime" type="time" value={t(sel?.starts_at ?? null) || '00:00'} /></div>
+          <div class="campo"><label for="p-f">Vence el</label><input id="p-f" name="endDate" type="date" value={d(sel?.ends_at ?? null)} /></div>
+          <div class="campo"><label for="p-fh">a las</label><input id="p-fh" name="endTime" type="time" value={t(sel?.ends_at ?? null) || '23:59'} /></div>
+          <fieldset class="ancho" style="border: 0; padding: 0; margin: 0"><legend class="etiqueta" style="font-size: .875rem; margin-bottom: 8px">Visibilidad</legend>
+            <div class="acciones">
+              {[['draft', 'Borrador'], ['published', 'Publicar'], ['hidden', 'Ocultar']].map(([v, l]) => (
+                <label class="casilla btn btn--borde"><input type="radio" name="status" value={v} checked={(sel?.status ?? 'draft') === v} /> {l}</label>
+              ))}
+            </div>
+          </fieldset>
+          <p class="ancho secundario" style="font-size: .8125rem">Sin fecha de publicación, aparece al guardar. Sin fecha de fin, sigue visible hasta que la ocultes. La imagen se sube cuando el sistema esté conectado a Supabase Storage.</p>
+          <div class="ancho acciones"><button class="btn btn--claro" type="submit">Guardar cambios</button><a class="btn btn--borde" href="/panel/promociones">Cerrar</a></div>
+        </form>
+        {sel && (
+          <form method="post" action="/api/panel/promocion" style="margin-top: 12px">
+            <input type="hidden" name="action" value="delete" /><input type="hidden" name="id" value={sel.id} />
+            <button class="btn btn--borde" type="submit" data-confirm="¿Eliminar esta promoción? No se puede deshacer.">Eliminar promoción</button>
+          </form>
+        )}
+      </section>
+    )}
+  </div>
+</PanelLayout>

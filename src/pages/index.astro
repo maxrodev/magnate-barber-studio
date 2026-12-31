@@ -1,0 +1,218 @@
+---
+// Inicio. Se genera en el servidor en cada visita (con caché de 60 s) para que
+// precios, promociones y horarios cambien desde el panel sin volver a publicar.
+import PublicLayout from '../layouts/PublicLayout.astro';
+import { getSettings, getHours, getServices, getBarbers, getActivePromotions, groupHours } from '../lib/repositories/catalog';
+import { soles, waLink } from '../lib/format';
+
+const [settings, hours, services, barbers, promos] = await Promise.all([
+  getSettings(), getHours(), getServices(), getBarbers(), getActivePromotions(),
+]);
+const schedule = groupHours(hours);
+const wa = settings.whatsapp_phone ? waLink(settings.whatsapp_phone, 'Buenas deseo reservar una cita') : null;
+const waCurso = settings.whatsapp_phone ? waLink(settings.whatsapp_phone, 'Hola, quiero información sobre el curso de barbería') : null;
+const maps = settings.latitude
+  ? `https://www.google.com/maps/search/?api=1&query=${settings.latitude},${settings.longitude}`
+  : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(settings.address + ', ' + settings.city)}`;
+const mapEmbed = settings.latitude ? `https://www.google.com/maps?q=${settings.latitude},${settings.longitude}&z=17&output=embed` : null;
+const hasTime = (h: (typeof schedule)[number]) => h.range !== null;
+
+Astro.response.headers.set('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
+---
+<PublicLayout
+  title="Magnate Barber Studio · Barbería en Bocanegra, Callao"
+  description="Barbería en Bocanegra, Callao. Asesoramiento personalizado de barberos profesionales. Reserva tu cita en línea o por WhatsApp."
+  settings={settings} hours={hours} jsonLd
+>
+  <section id="inicio" class="portada" aria-labelledby="t-portada">
+    <div class="contenedor">
+      <p class="portada__lugar">Barbería en {settings.district ?? 'Callao'}, {settings.city}</p>
+      <h1 id="t-portada">
+        <span class="portada__marca">Magnate</span>
+        <span class="portada__sub">Barber Studio</span>
+      </h1>
+      <div class="portada__pie">
+        <div>
+          <p class="portada__texto">Asesoramiento personalizado de barberos profesionales, buenos productos y el tiempo que tu corte necesita.</p>
+          <div class="portada__acciones">
+            <a class="btn btn--grande" href="/reservar">Reservar cita en línea</a>
+            {wa && <a class="enlace" href={wa} target="_blank" rel="noopener noreferrer">Prefiero escribir por WhatsApp<span class="solo-lector"> (se abre en una pestaña nueva)</span></a>}
+          </div>
+        </div>
+        <dl class="datos">
+          <div><dt>Horario</dt><dd>{schedule.filter(hasTime).map((h) => <span>{h.label}: {h.range}<br /></span>)}</dd></div>
+          <div><dt>Dónde</dt><dd>{settings.address}<br />{settings.district}, {settings.city}</dd></div>
+        </dl>
+      </div>
+    </div>
+  </section>
+
+  <section id="servicios" class="bloque contenedor" aria-labelledby="t-servicios">
+    <div class="bloque__cabeza">
+      <h2 id="t-servicios" class="titulo">Servicios</h2>
+      <p class="secundario">Cada servicio empieza con una conversación: te recomendamos lo que mejor va con tu rostro y tu estilo.</p>
+    </div>
+    <ul class="carta">
+      {services.map((s) => (
+        <li class="carta__item">
+          <div class="carta__fila">
+            <h3>{s.name}</h3>
+            <span class="carta__puntos" aria-hidden="true"></span>
+            <p class="carta__precio"><span>S/</span>{s.price_cents / 100}</p>
+          </div>
+          <p class="secundario">{s.duration_min >= 60 ? `${s.duration_min / 60} ${s.duration_min === 60 ? 'hora' : 'horas'}` : `${s.duration_min} min`}</p>
+        </li>
+      ))}
+    </ul>
+    <a class="btn btn--borde carta__accion" href="/reservar">Elegir servicio y horario</a>
+  </section>
+
+  {promos.length > 0 && (
+    <section class="promos" aria-labelledby="t-promos">
+      <div class="contenedor">
+        <h2 id="t-promos" class="solo-lector">Promociones</h2>
+        {promos.map((p) => (
+          <article class="promo">
+            <p class="promo__etiqueta">Promoción vigente</p>
+            <h3 class="promo__titulo">{p.title}</h3>
+            {p.description && <p class="secundario promo__texto">{p.description}</p>}
+            <p class="promo__datos">
+              {p.promo_price_cents !== null && <strong>{soles(p.promo_price_cents)}</strong>}
+              {p.ends_at && <span>Válida hasta el {new Intl.DateTimeFormat('es-PE', { timeZone: 'America/Lima', day: 'numeric', month: 'long' }).format(new Date(p.ends_at))}</span>}
+            </p>
+          </article>
+        ))}
+      </div>
+    </section>
+  )}
+
+  <section id="visita" class="bloque contenedor" aria-labelledby="t-visita">
+    <h2 id="t-visita" class="titulo">Tu visita</h2>
+    <ol class="pasos">
+      <li><span aria-hidden="true">1</span><h3>Conversamos</h3><p class="secundario">Te preguntamos qué buscas y te asesoramos según tu cabello, tu rostro y tu estilo.</p></li>
+      <li><span aria-hidden="true">2</span><h3>Trabajamos con calma</h3><p class="secundario">Tu barbero hace el servicio con buenos productos y sin apuros, en un espacio cómodo.</p></li>
+      <li><span aria-hidden="true">3</span><h3>Sales listo</h3><p class="secundario">Revisamos juntos el resultado antes de que te levantes del sillón.</p></li>
+    </ol>
+  </section>
+
+  <section id="equipo" class="bloque contenedor" aria-labelledby="t-equipo">
+    <h2 id="t-equipo" class="titulo">El equipo</h2>
+    <ul class="equipo">
+      {barbers.map((b) => (
+        <li>
+          {b.photo_path
+            ? <img src={b.photo_path} alt={`${b.display_name}, barbero de Magnate`} width="420" height="525" loading="lazy" />
+            : <div class="equipo__inicial" aria-hidden="true">{b.display_name.charAt(0)}</div>}
+          <div class="equipo__info"><h3>{b.display_name}</h3><p class="secundario">Barbero profesional</p></div>
+        </li>
+      ))}
+    </ul>
+  </section>
+
+  <section id="cursos" class="cursos" aria-labelledby="t-cursos">
+    <div class="contenedor cursos__fila">
+      <div>
+        <h2 id="t-cursos" class="titulo">Curso de barbería</h2>
+        <p class="secundario">Aprende el oficio con los barberos de Magnate. Escríbenos y te contamos fechas, duración y modalidad del próximo curso.</p>
+      </div>
+      {waCurso && <a class="enlace" href={waCurso} target="_blank" rel="noopener noreferrer">Pedir información del curso<span class="solo-lector"> (se abre en una pestaña nueva)</span></a>}
+    </div>
+  </section>
+
+  <section id="ubicacion" class="bloque contenedor ubicacion" aria-labelledby="t-ubicacion">
+    <div>
+      <h2 id="t-ubicacion" class="titulo">Ubicación</h2>
+      <h3 class="subt">Dirección</h3>
+      <address>{settings.address}<br />{settings.district}, {settings.city}, Perú {settings.postal_code && `(${settings.postal_code})`}</address>
+      <a class="enlace" href={maps} target="_blank" rel="noopener noreferrer">Cómo llegar en Google Maps<span class="solo-lector"> (se abre en una pestaña nueva)</span></a>
+      <h3 class="subt">Horario</h3>
+      <dl class="horario">
+        {schedule.map((h) => <div><dt>{h.label}</dt><dd class={h.range ? '' : 'secundario'}>{h.range ?? 'Cerrado'}</dd></div>)}
+      </dl>
+    </div>
+    {mapEmbed && <iframe class="mapa" src={mapEmbed} title={`Mapa de ${settings.business_name}`} loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>}
+  </section>
+
+  <section class="contenedor faq" aria-labelledby="t-faq">
+    <h2 id="t-faq">Preguntas frecuentes</h2>
+    <details><summary>¿Cómo reservo?</summary><p class="secundario">En línea, desde el botón Reservar: eliges servicio, barbero y un horario libre. {wa && 'También puedes escribirnos por WhatsApp.'}</p></details>
+    <details><summary>¿Atienden los domingos?</summary><p class="secundario">{schedule.find((h) => h.label === 'Domingo')?.range ? `Sí: ${schedule.find((h) => h.label === 'Domingo')?.range}.` : 'No. Revisa nuestro horario de lunes a sábado más arriba.'}</p></details>
+    <details><summary>¿Puedo cancelar mi reserva?</summary><p class="secundario">Sí, en <a href="/mi-reserva">Mi reserva</a>, con tu código y tu celular. Si ya pasó el plazo para cancelar en línea, escríbenos por WhatsApp.</p></details>
+  </section>
+</PublicLayout>
+
+<style>
+  .portada { padding-block: var(--e-8) var(--e-12); border-bottom: 1px solid var(--linea); }
+  .portada__lugar { color: var(--gris-claro); display: flex; align-items: center; gap: 16px; }
+  .portada__lugar::before { content: ''; width: 32px; height: 3px; background: var(--acento); }
+  .portada h1 { margin-top: var(--e-2); line-height: 0.8; }
+  .portada__marca { display: block; font-size: clamp(4.5rem, 23vw, 19.5rem); font-weight: 900; font-stretch: 62%; letter-spacing: -0.02em; text-transform: uppercase; }
+  .portada__sub { display: block; margin-top: var(--e-2); font-size: clamp(1rem, 1.6vw + 0.5rem, 1.5rem); font-weight: 400; font-stretch: 125%; letter-spacing: 0.14em; color: var(--gris); }
+  .portada__pie { display: flex; flex-wrap: wrap; gap: var(--e-6); align-items: flex-end; justify-content: space-between; margin-top: var(--e-6); padding-top: var(--e-4); border-top: 1px solid var(--linea); }
+  .portada__pie > div { flex: 1 1 420px; }
+  .portada__texto { max-width: 34ch; font-size: clamp(1.25rem, 1vw + 1rem, 1.5rem); line-height: 1.35; font-weight: 500; }
+  .portada__acciones { display: flex; flex-wrap: wrap; gap: var(--e-2) var(--e-3); align-items: center; margin-top: var(--e-4); }
+  .datos { display: flex; flex-wrap: wrap; gap: var(--e-3) var(--e-6); }
+  .datos dt { font-size: 0.875rem; color: var(--acento-texto); font-weight: 600; }
+  .datos dd { margin-top: 4px; color: var(--gris-claro); font-size: 0.9375rem; line-height: 1.5; }
+
+  .bloque { padding-block: var(--e-12); }
+  .bloque + .bloque { border-top: 1px solid var(--linea); }
+  .bloque__cabeza { display: flex; flex-wrap: wrap; gap: var(--e-3) var(--e-8); align-items: flex-end; justify-content: space-between; }
+  .bloque__cabeza p { max-width: 44ch; }
+
+  .carta { list-style: none; margin-top: var(--e-6); border-top: 1px solid var(--linea); }
+  .carta__item { padding-block: 28px; border-bottom: 1px solid var(--linea); }
+  .carta__fila { display: flex; align-items: baseline; gap: var(--e-2); }
+  .carta__fila h3 { font-size: clamp(1.25rem, 1vw + 1rem, 1.625rem); line-height: 1.2; }
+  .carta__puntos { flex: 1; min-width: 24px; border-bottom: 2px dotted #4a4a4a; transform: translateY(-6px); }
+  .carta__precio { white-space: nowrap; font-size: 2.5rem; font-weight: 800; font-stretch: 68%; line-height: 1; }
+  .carta__precio span { font-size: 1.125rem; font-weight: 500; color: var(--gris); margin-right: 4px; }
+  .carta__item > p { margin-top: 8px; font-size: 0.9375rem; }
+  .carta__accion { margin-top: var(--e-4); border-color: #fff; }
+
+  .promos { background: var(--negro-3); }
+  .promo { padding-block: var(--e-12); }
+  .promo + .promo { border-top: 1px solid var(--linea); }
+  .promo__etiqueta { color: var(--acento-texto); font-weight: 600; font-size: 0.9375rem; }
+  .promo__titulo { margin-top: 12px; font-size: clamp(2.25rem, 4vw, 3.5rem); font-weight: 800; font-stretch: 68%; line-height: 0.95; text-transform: uppercase; }
+  .promo__texto { margin-top: 20px; max-width: 46ch; }
+  .promo__datos { margin-top: 20px; display: flex; flex-wrap: wrap; gap: var(--e-3); align-items: baseline; color: var(--gris-claro); }
+  .promo__datos strong { font-size: 2rem; font-stretch: 68%; color: #fff; }
+
+  .pasos { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--e-6); margin-top: var(--e-6); }
+  .pasos li { border-top: 2px solid var(--acento); padding-top: var(--e-3); }
+  .pasos span { font-size: 4rem; font-weight: 800; font-stretch: 62%; line-height: 1; color: var(--acento-texto); }
+  .pasos h3 { margin-top: 12px; font-size: 1.375rem; }
+  .pasos p { margin-top: 8px; }
+
+  .equipo { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 380px)); gap: var(--e-3); margin-top: var(--e-6); }
+  .equipo img { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; filter: grayscale(1); }
+  .equipo__inicial { aspect-ratio: 4 / 3; display: flex; align-items: center; justify-content: center; background: var(--negro-3); border: 1px solid var(--linea); font-size: 8rem; font-weight: 900; font-stretch: 62%; color: #2e2e2e; }
+  .equipo__info { display: flex; justify-content: space-between; align-items: baseline; gap: var(--e-2); margin-top: var(--e-3); padding-bottom: 12px; border-bottom: 1px solid var(--linea); }
+  .equipo__info h3 { font-size: 2.5rem; font-weight: 800; font-stretch: 68%; text-transform: uppercase; line-height: 1; }
+
+  .cursos { border-block: 1px solid var(--linea); }
+  .cursos__fila { display: flex; flex-wrap: wrap; gap: var(--e-4) var(--e-8); align-items: flex-end; justify-content: space-between; padding-block: var(--e-12); }
+  .cursos__fila > div { flex: 1 1 420px; }
+  .cursos p { margin-top: 20px; max-width: 46ch; }
+
+  .ubicacion { display: flex; flex-wrap: wrap; gap: var(--e-6) var(--e-8); }
+  .ubicacion > div { flex: 1 1 340px; }
+  .subt { margin: var(--e-6) 0 8px; font-size: 0.9375rem; color: var(--acento-texto); }
+  address { font-style: normal; font-size: 1.25rem; line-height: 1.45; }
+  .horario div { display: flex; justify-content: space-between; gap: var(--e-2); padding-block: 14px; border-bottom: 1px solid var(--linea); }
+  .horario dt { color: var(--gris); }
+  .horario dd { font-weight: 600; text-align: right; }
+  .mapa { flex: 1 1 460px; min-height: 420px; border: 0; background: var(--negro-3); filter: grayscale(1) invert(0.92) contrast(0.9); }
+
+  .faq { padding-bottom: var(--e-12); }
+  .faq h2 { font-size: 2rem; font-weight: 800; font-stretch: 68%; text-transform: uppercase; margin-bottom: var(--e-3); }
+  .faq details { border-top: 1px solid var(--linea); }
+  .faq details:last-child { border-bottom: 1px solid var(--linea); }
+  .faq summary { min-height: var(--tactil); display: flex; align-items: center; padding-block: 8px; font-weight: 600; font-size: 1.125rem; cursor: pointer; list-style: none; }
+  .faq summary::-webkit-details-marker { display: none; }
+  .faq summary::after { content: '+'; margin-left: auto; color: var(--gris); font-size: 1.5rem; }
+  .faq details[open] summary::after { content: '−'; }
+  .faq details p { padding-bottom: var(--e-2); max-width: 60ch; }
+</style>

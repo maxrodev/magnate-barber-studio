@@ -1,0 +1,60 @@
+---
+// Registrar una cita hecha en el local, por teléfono o por WhatsApp.
+// Bloquea el horario igual que una reserva web.
+import PanelLayout from '../../layouts/PanelLayout.astro';
+import { barbersForStaff, servicesForStaff } from '../../lib/repositories/panel';
+import { limaDate } from '../../lib/format';
+
+const db = Astro.locals.db!;
+const staff = Astro.locals.staff!;
+const [barbers, services] = await Promise.all([barbersForStaff(db), servicesForStaff(db)]);
+// El barbero solo registra en su propia agenda; el admin, en cualquiera
+const manageable = barbers.filter((b) => b.is_active && (staff.role === 'admin' || b.id === staff.barberId));
+const date = Astro.url.searchParams.get('fecha') ?? limaDate();
+---
+<PanelLayout title="Registrar cita" active="nueva">
+  <div class="cabeza"><h1>Registrar cita</h1></div>
+  <p class="secundario" style="max-width: 60ch">Para clientes que llegan al local o reservan por teléfono o WhatsApp. La cita queda confirmada y ocupa el horario en la agenda y en la web.</p>
+  {manageable.length === 0 ? <p class="aviso">Tu usuario no está vinculado a un barbero activo. Pide al administrador que lo vincule.</p> : (
+    <form class="tarjeta formulario" method="post" action="/api/panel/cita" data-nueva>
+      <div class="campo"><label for="c-barbero">Barbero</label>
+        <select id="c-barbero" name="barber" required>{manageable.map((b) => <option value={b.id} selected={b.id === staff.barberId}>{b.display_name}</option>)}</select></div>
+      <div class="campo"><label for="c-servicio">Servicio</label>
+        <select id="c-servicio" name="service" required>{services.filter((s) => s.is_active).map((s) => <option value={s.id}>{s.name} ({s.duration_min} min)</option>)}</select></div>
+      <div class="campo"><label for="c-fecha">Fecha</label><input id="c-fecha" name="date" type="date" value={date} required /></div>
+      <div class="campo"><label for="c-hora">Hora</label><input id="c-hora" name="time" type="time" step="300" required aria-describedby="c-hora-ayuda" />
+        <p class="ayuda" id="c-hora-ayuda" data-sugerencias>Elige servicio y fecha para ver horarios libres.</p></div>
+      <div class="campo"><label for="c-nombre">Nombre del cliente</label><input id="c-nombre" name="name" maxlength="80" required /></div>
+      <div class="campo"><label for="c-cel">Celular</label><input id="c-cel" name="phone" type="tel" inputmode="numeric" maxlength="20" required placeholder="9XX XXX XXX" /></div>
+      <div class="campo"><label for="c-origen">Cómo llegó</label>
+        <select id="c-origen" name="source"><option value="walk_in">En el local</option><option value="phone">Por teléfono</option><option value="whatsapp">Por WhatsApp</option></select></div>
+      <div class="campo ancho"><label for="c-nota">Nota interna <span class="secundario">(opcional, el cliente no la ve)</span></label><textarea id="c-nota" name="note" maxlength="500"></textarea></div>
+      <div class="ancho"><button class="btn btn--grande" type="submit">Guardar cita</button></div>
+    </form>
+  )}
+</PanelLayout>
+
+<script>
+  // Sugiere horarios libres (los mismos que ve la web) para el barbero elegido
+  const form = document.querySelector<HTMLFormElement>('[data-nueva]');
+  if (form) {
+    const help = form.querySelector<HTMLElement>('[data-sugerencias]')!;
+    const timeInput = form.querySelector<HTMLInputElement>('[name=time]')!;
+    const update = async () => {
+      const fd = new FormData(form);
+      const qs = new URLSearchParams({ service: String(fd.get('service')), date: String(fd.get('date')), barber: String(fd.get('barber')) });
+      const res = await fetch(`/api/slots?${qs}`).catch(() => null);
+      const body = res?.ok ? await res.json() : null;
+      const slots = (body?.slots ?? []) as { hm: string; label: string }[];
+      help.replaceChildren(document.createTextNode(slots.length ? 'Libres: ' : 'No hay horarios libres en la web ese día (puedes registrar igual si no se cruza con otra cita).'));
+      slots.slice(0, 12).forEach((s) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'btn btn--borde'; b.style.cssText = 'min-height:36px;padding:0 10px;margin:4px 4px 0 0;font-size:.8125rem';
+        b.textContent = s.label; b.onclick = () => { timeInput.value = s.hm; };
+        help.append(b);
+      });
+    };
+    form.addEventListener('change', (e) => { if ((e.target as HTMLElement).matches('[name=service],[name=date],[name=barber]')) update(); });
+    update();
+  }
+</script>

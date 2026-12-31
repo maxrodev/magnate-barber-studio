@@ -1,0 +1,73 @@
+---
+import PublicLayout from '../layouts/PublicLayout.astro';
+import { getSettings } from '../lib/repositories/catalog';
+import { waLink } from '../lib/format';
+const settings = await getSettings();
+const wa = settings.whatsapp_phone ? waLink(settings.whatsapp_phone, 'Hola, tengo una consulta sobre mi reserva') : '';
+---
+<PublicLayout title="Mi reserva · Magnate Barber Studio" description="Consulta o cancela tu reserva en Magnate Barber Studio con tu código y tu celular." settings={settings} noindex>
+  <div class="contenedor mi" data-mi data-wa={wa}>
+    <h1 class="titulo">Mi reserva</h1>
+    <p class="secundario">Escribe el código que recibiste al reservar y tu celular.</p>
+    <form class="mi__form" data-form novalidate>
+      <div class="campo"><label for="m-codigo">Código de reserva</label><input id="m-codigo" name="code" autocomplete="off" autocapitalize="characters" maxlength="9" placeholder="Ej.: DAN5 NCCJ" required /></div>
+      <div class="campo"><label for="m-cel">Celular</label><input id="m-cel" name="phone" type="tel" inputmode="numeric" autocomplete="tel" maxlength="20" required /></div>
+      <button class="btn btn--grande" type="submit">Buscar mi reserva</button>
+    </form>
+    <div class="aviso aviso--error" role="alert" data-error hidden></div>
+    <section class="mi__resultado" data-result hidden aria-live="polite">
+      <dl data-dl></dl>
+      <div class="mi__acciones">
+        <button class="btn btn--borde" type="button" data-cancel hidden>Cancelar esta reserva</button>
+        {wa && <a class="enlace" href={wa} target="_blank" rel="noopener noreferrer">Escribir al local por WhatsApp</a>}
+      </div>
+      <p class="secundario" data-cancel-note hidden>Ya pasó el plazo para cancelar en línea. Escríbenos por WhatsApp.</p>
+    </section>
+  </div>
+</PublicLayout>
+
+<script>
+  const root = document.querySelector<HTMLElement>('[data-mi]')!;
+  const form = root.querySelector<HTMLFormElement>('[data-form]')!;
+  const err = root.querySelector<HTMLElement>('[data-error]')!;
+  const result = root.querySelector<HTMLElement>('[data-result]')!;
+  const cancelBtn = root.querySelector<HTMLButtonElement>('[data-cancel]')!;
+  const note = root.querySelector<HTMLElement>('[data-cancel-note]')!;
+
+  async function call(action: 'lookup' | 'cancel') {
+    err.hidden = true;
+    const fd = new FormData(form);
+    const res = await fetch('/api/mi-reserva', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action, code: String(fd.get('code')).replace(/\s/g, ''), phone: String(fd.get('phone')).replace(/\D/g, '') }) });
+    const body = await res.json().catch(() => ({ message: 'No pudimos conectar. Inténtalo otra vez.' }));
+    if (!res.ok || !body.ok) {
+      result.hidden = true;
+      err.hidden = false;
+      err.innerHTML = '<strong>No se pudo completar</strong><br>';
+      err.append(body.message ?? 'Inténtalo otra vez.');
+      return;
+    }
+    const a = body.appointment;
+    const rows: [string, string][] = [['Estado', a.status], ['Servicio', a.service], ['Barbero', a.barber], ['Fecha y hora', a.when], ['Total en el local', a.price]];
+    root.querySelector('[data-dl]')!.replaceChildren(...rows.map(([k, v]) => {
+      const d = document.createElement('div'); const t = document.createElement('dt'); t.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; d.append(t, dd); return d;
+    }));
+    result.hidden = false;
+    const active = a.rawStatus === 'pending' || a.rawStatus === 'confirmed';
+    cancelBtn.hidden = !a.canCancel;
+    note.hidden = a.canCancel || !active;
+    if (body.cancelled) { err.hidden = false; err.className = 'aviso aviso--ok'; err.innerHTML = '<strong>Reserva cancelada</strong><br>El horario quedó libre para otra persona.'; }
+  }
+
+  form.addEventListener('submit', (e) => { e.preventDefault(); call('lookup'); });
+  cancelBtn.addEventListener('click', () => { if (confirm('¿Cancelar esta reserva? El horario quedará libre para otra persona.')) call('cancel'); });
+</script>
+
+<style>
+  .mi { max-width: 560px; padding-block: var(--e-6) var(--e-12); display: flex; flex-direction: column; gap: var(--e-3); }
+  .mi__form { display: flex; flex-direction: column; gap: 18px; }
+  .mi__resultado dl div { display: flex; justify-content: space-between; gap: 16px; padding-block: 14px; border-bottom: 1px solid var(--linea); }
+  .mi__resultado dt { color: var(--gris); }
+  .mi__resultado dd { font-weight: 600; text-align: right; }
+  .mi__acciones { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin-top: var(--e-3); }
+</style>

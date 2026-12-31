@@ -1,0 +1,4 @@
+{
+  // VS Code te ofrecerá instalar esta extensión al abrir el proyecto (colores y ayudas para archivos .astro)
+  "recommendations": ["astro-build.astro-vscode"]
+}

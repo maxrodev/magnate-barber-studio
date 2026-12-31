@@ -1,0 +1,47 @@
+---
+// Barberos y su horario semanal (solo admin).
+import PanelLayout from '../../layouts/PanelLayout.astro';
+import { barbersForStaff } from '../../lib/repositories/panel';
+import { WEEKDAYS } from '../../lib/format';
+
+if (Astro.locals.staff!.role !== 'admin') return Astro.redirect('/panel?error=FORBIDDEN');
+const db = Astro.locals.db!;
+const [barbers, schedules, profiles] = await Promise.all([
+  barbersForStaff(db),
+  db.select<{ barber_id: string; weekday: number; start_time: string; end_time: string }>('barber_schedules', { order: [['weekday', 'asc']] }),
+  db.select<{ id: string; full_name: string; role: string }>('profiles', { columns: 'id,full_name,role' }),
+]);
+const slot = (b: string, d: number) => schedules.find((s) => s.barber_id === b && s.weekday === d);
+---
+<PanelLayout title="Barberos y horarios" active="barberos">
+  <div class="cabeza"><h1>Barberos y horarios</h1></div>
+  <p class="secundario" style="max-width: 64ch">El horario de cada barbero se cruza con el horario del local: la web solo ofrece horas que estén dentro de los dos. Las cuentas de acceso se crean en Supabase Auth (ver README).</p>
+
+  {barbers.map((b) => (
+    <section class="tarjeta" aria-labelledby={`t-${b.id}`}>
+      <h2 id={`t-${b.id}`}>{b.display_name}</h2>
+      <form class="formulario" method="post" action="/api/panel/admin">
+        <input type="hidden" name="action" value="save-barber" /><input type="hidden" name="id" value={b.id} />
+        <div class="campo"><label for={`bn-${b.id}`}>Nombre visible</label><input id={`bn-${b.id}`} name="name" value={b.display_name} minlength="2" maxlength="40" required /></div>
+        <div class="campo"><label for={`bp-${b.id}`}>Cuenta de acceso</label>
+          <select id={`bp-${b.id}`} name="profile"><option value="">Sin cuenta</option>{profiles.filter((p) => p.role === 'barber').map((p) => <option value={p.id} selected={p.id === b.profile_id}>{p.full_name}</option>)}</select></div>
+        <label class="casilla"><input type="checkbox" name="active" checked={b.is_active} /> Activo (aparece en la web)</label>
+        <label class="casilla"><input type="checkbox" name="viewAll" checked={b.can_view_all_agendas} /> Puede ver las agendas de todos</label>
+        <div class="ancho"><button class="btn btn--claro" type="submit">Guardar datos</button></div>
+      </form>
+      <form method="post" action="/api/panel/admin" style="margin-top: 16px">
+        <input type="hidden" name="action" value="save-schedule" /><input type="hidden" name="id" value={b.id} />
+        <div class="tabla-caja"><table class="tabla">
+          <thead><tr><th scope="col">Día</th><th scope="col">Trabaja</th><th scope="col">Desde</th><th scope="col">Hasta</th></tr></thead>
+          <tbody>{[1, 2, 3, 4, 5, 6, 7].map((d) => { const s = slot(b.id, d); return (
+            <tr><th scope="row" style="text-align: left; font-weight: 500; color: #fff">{WEEKDAYS[d]}</th>
+              <td><label class="casilla"><input type="checkbox" name={`on${d}`} checked={!!s} /><span class="solo-lector">Trabaja el {WEEKDAYS[d]}</span></label></td>
+              <td><input aria-label={`${WEEKDAYS[d]}, desde`} type="time" name={`from${d}`} step="300" value={s?.start_time.slice(0, 5) ?? '14:00'} style="min-height: 40px; background: var(--negro-3); border: 1px solid #4a4a4a; border-radius: 6px; padding: 0 8px" /></td>
+              <td><input aria-label={`${WEEKDAYS[d]}, hasta`} type="time" name={`to${d}`} step="300" value={s?.end_time.slice(0, 5) ?? '20:30'} style="min-height: 40px; background: var(--negro-3); border: 1px solid #4a4a4a; border-radius: 6px; padding: 0 8px" /></td></tr>
+          ); })}</tbody>
+        </table></div>
+        <button class="btn btn--borde" type="submit" style="margin-top: 12px">Guardar horario de {b.display_name}</button>
+      </form>
+    </section>
+  ))}
+</PanelLayout>

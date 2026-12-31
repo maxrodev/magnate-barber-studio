@@ -1,0 +1,169 @@
+---
+// Reserva en 5 pasos. La página llega con servicios y barberos; los horarios
+// libres se piden al servidor en cada cambio de fecha (/api/slots).
+import PublicLayout from '../layouts/PublicLayout.astro';
+import { PUBLIC_TURNSTILE_SITE_KEY } from 'astro:env/client';
+import { getSettings, getHours, getServices, getBarbers } from '../lib/repositories/catalog';
+import { addDays, limaDate, waLink } from '../lib/format';
+
+const [settings, hours, services, barbers] = await Promise.all([getSettings(), getHours(), getServices(), getBarbers()]);
+const openDays = new Set(hours.map((h) => h.weekday));
+const today = limaDate();
+const fmt = new Intl.DateTimeFormat('es-PE', { timeZone: 'America/Lima', weekday: 'short', day: 'numeric', month: 'short' });
+const long = new Intl.DateTimeFormat('es-PE', { timeZone: 'America/Lima', weekday: 'long', day: 'numeric', month: 'long' });
+const days = Array.from({ length: 14 }, (_, i) => {
+  const date = addDays(today, i);
+  const d = new Date(`${date}T12:00:00-05:00`);
+  const iso = ((d.getUTCDay() + 6) % 7) + 1; // 1 = lunes
+  const [dow, num] = fmt.format(d).replace(/\./g, '').split(' ');
+  return { date, dow, num, open: openDays.has(iso), long: long.format(d) };
+});
+const wa = settings.whatsapp_phone ? waLink(settings.whatsapp_phone, 'Buenas deseo reservar una cita') : null;
+const data = {
+  services: services.map((s) => ({ id: s.id, name: s.name, duration: s.duration_min, price: s.price_cents / 100 })),
+  barbers: barbers.map((b) => ({ id: b.id, name: b.display_name })),
+  whatsapp: settings.whatsapp_phone,
+};
+Astro.response.headers.set('Cache-Control', 'no-store');
+---
+<PublicLayout title="Reservar cita · Magnate Barber Studio" description="Reserva tu cita en Magnate Barber Studio, Bocanegra, Callao: elige servicio, barbero y un horario libre." settings={settings}>
+  {PUBLIC_TURNSTILE_SITE_KEY && <script slot="head" src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>}
+  <div class="contenedor reserva" id="reserva" data-booking={JSON.stringify(data)}>
+    <noscript><p class="aviso">Para reservar en línea necesitas JavaScript activado. {wa && <a href={wa}>Reserva por WhatsApp</a>}</p></noscript>
+
+    <div class="reserva__cabeza" data-head>
+      <p class="secundario" aria-live="polite"><span data-step-text>Paso 1 de 5</span></p>
+      <div class="barra" role="progressbar" aria-label="Avance de la reserva" aria-valuemin="1" aria-valuemax="5" aria-valuenow="1"><div data-bar style="width: 20%"></div></div>
+      <h1 class="reserva__titulo" tabindex="-1" data-title>Elige el servicio</h1>
+    </div>
+
+    <form class="reserva__form" data-form novalidate>
+      <fieldset data-step="1">
+        <legend class="solo-lector">Servicio</legend>
+        <div class="opciones">
+          {data.services.map((s) => (
+            <label class="opcion">
+              <input type="radio" name="service" value={s.id} required />
+              <span class="opcion__cuerpo">
+                <span><strong>{s.name}</strong><span class="secundario">{s.duration >= 60 ? `${s.duration / 60} ${s.duration === 60 ? 'hora' : 'horas'}` : `${s.duration} min`}</span></span>
+                <span class="opcion__precio">S/ {s.price}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      <fieldset data-step="2" hidden>
+        <legend class="solo-lector">Barbero</legend>
+        <div class="opciones">
+          <label class="opcion"><input type="radio" name="barber" value="any" required /><span class="opcion__cuerpo"><span><strong>El primero libre</strong><span class="secundario">Más horarios disponibles</span></span></span></label>
+          {data.barbers.map((b) => (
+            <label class="opcion"><input type="radio" name="barber" value={b.id} /><span class="opcion__cuerpo"><span><strong>{b.name}</strong><span class="secundario">Barbero profesional</span></span></span></label>
+          ))}
+        </div>
+      </fieldset>
+
+      <fieldset data-step="3" hidden>
+        <legend class="etiqueta">Fecha</legend>
+        <div class="dias">
+          {days.map((d, i) => (
+            <label class="dia" aria-label={d.long + (d.open ? '' : ' (cerrado)')}>
+              <input type="radio" name="date" value={d.date} data-long={d.long} disabled={!d.open} checked={false} />
+              <span><small>{d.dow}</small><strong>{d.num}</strong></span>
+            </label>
+          ))}
+        </div>
+        <p class="etiqueta horas__titulo" data-slots-title>Elige una fecha para ver los horarios libres.</p>
+        <div class="horas" data-slots aria-live="polite"></div>
+        <p class="secundario nota">Solo ves horarios libres. Se actualizan en cada consulta.</p>
+      </fieldset>
+
+      <fieldset data-step="4" hidden>
+        <legend class="solo-lector">Tus datos</legend>
+        <div class="campos">
+          <div class="campo"><label for="f-nombre">Nombre</label><input id="f-nombre" name="name" autocomplete="name" maxlength="80" required /></div>
+          <div class="campo">
+            <label for="f-cel">Celular</label>
+            <input id="f-cel" name="phone" type="tel" inputmode="numeric" autocomplete="tel" placeholder="9XX XXX XXX" maxlength="20" required aria-describedby="f-cel-ayuda" />
+            <p class="ayuda" id="f-cel-ayuda" data-phone-help>Te escribiremos solo por esta cita.</p>
+          </div>
+          <div class="campo"><label for="f-correo">Correo <span class="secundario">(opcional)</span></label><input id="f-correo" name="email" type="email" autocomplete="email" maxlength="120" /></div>
+          <div class="campo"><label for="f-nota">Comentario <span class="secundario">(opcional)</span></label><textarea id="f-nota" name="note" maxlength="500" placeholder="Ej.: quiero mantener el largo arriba"></textarea></div>
+          <div class="trampa" aria-hidden="true"><label>Sitio web <input name="website" tabindex="-1" autocomplete="off" /></label></div>
+          {PUBLIC_TURNSTILE_SITE_KEY && <div class="cf-turnstile" data-sitekey={PUBLIC_TURNSTILE_SITE_KEY} data-theme="dark" data-language="es"></div>}
+          <p class="secundario privacidad">Usamos tu nombre y celular solo para gestionar esta cita.</p>
+        </div>
+      </fieldset>
+
+      <fieldset data-step="5" hidden>
+        <legend class="solo-lector">Resumen</legend>
+        <dl class="resumen" data-summary></dl>
+        <p class="secundario nota">Pagas en el local. Tu reserva queda pendiente hasta que el barbero la confirme.</p>
+      </fieldset>
+
+      <div class="aviso aviso--error" role="alert" data-error hidden></div>
+
+      <div class="reserva__botones" data-nav>
+        <button type="button" class="btn btn--borde" data-back hidden>Atrás</button>
+        <button type="submit" class="btn btn--grande" data-next>Continuar</button>
+      </div>
+    </form>
+
+    <section class="hecho" data-done hidden aria-labelledby="t-hecho">
+      <div class="hecho__check" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5"><path d="M5 12l5 5 9-10" /></svg></div>
+      <h1 id="t-hecho" class="reserva__titulo" tabindex="-1">Reserva recibida</h1>
+      <p data-done-text></p>
+      <div class="codigo"><p class="secundario">Tu código de reserva</p><p class="codigo__valor" data-code></p><p class="secundario">Con este código y tu celular puedes ver o cancelar tu reserva en <a href="/mi-reserva">Mi reserva</a>.</p></div>
+      <a class="btn btn--borde" data-wa href="#" target="_blank" rel="noopener noreferrer">Avisar al local por WhatsApp</a>
+      <a class="enlace" href="/">Volver al inicio</a>
+    </section>
+  </div>
+</PublicLayout>
+
+<script>
+  import { initBooking } from '../scripts/booking';
+  initBooking(document.getElementById('reserva')!);
+</script>
+
+<style>
+  .reserva { max-width: 640px; padding-block: var(--e-6) var(--e-12); }
+  .barra { margin-top: 8px; height: 4px; background: var(--linea); border-radius: 2px; }
+  .barra div { height: 4px; border-radius: 2px; background: var(--acento); transition: width var(--rapido) var(--curva); }
+  .reserva__titulo { margin-top: var(--e-3); font-size: clamp(2.25rem, 6vw, 3rem); font-weight: 800; font-stretch: 68%; text-transform: uppercase; line-height: 1; }
+  .reserva__titulo:focus { outline: none; }
+  .reserva__form { margin-top: var(--e-4); display: flex; flex-direction: column; gap: var(--e-3); }
+  fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+  .etiqueta { font-size: 0.875rem; color: var(--gris); margin-bottom: 10px; padding: 0; }
+  .opciones { display: flex; flex-direction: column; gap: 12px; }
+  .opcion input, .dia input, .hora input { position: absolute; opacity: 0; pointer-events: none; }
+  .opcion__cuerpo { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 72px; padding: 16px; border: 1px solid #3a3a3a; border-radius: var(--radio); background: #0d0d0d; cursor: pointer; transition: border-color var(--rapido); }
+  .opcion__cuerpo > span:first-child { display: flex; flex-direction: column; gap: 2px; }
+  .opcion__cuerpo:hover { border-color: #8a8a8a; }
+  .opcion input:checked + .opcion__cuerpo { border: 2px solid #fff; background: #1c1c1c; }
+  .opcion input:focus-visible + .opcion__cuerpo, .dia input:focus-visible + span, .hora input:focus-visible + span { outline: 2px solid #fff; outline-offset: 2px; }
+  .opcion__precio { font-size: 1.625rem; font-weight: 800; font-stretch: 68%; white-space: nowrap; }
+  .dias { display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px; }
+  .dia span { width: 60px; min-height: 68px; display: flex; flex-direction: column; align-items: center; justify-content: center; border: 1px solid #3a3a3a; border-radius: var(--radio); cursor: pointer; text-transform: capitalize; }
+  .dia small { font-size: 0.75rem; }
+  .dia strong { font-size: 1.25rem; }
+  .dia input:checked + span { background: #fff; color: #000; border-color: #fff; }
+  .dia input:disabled + span { opacity: 0.35; cursor: not-allowed; text-decoration: line-through; }
+  .horas__titulo { margin-top: var(--e-3); }
+  .horas { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+  .hora span { display: flex; align-items: center; justify-content: center; min-height: var(--tactil); border: 1px solid #3a3a3a; border-radius: var(--radio); cursor: pointer; }
+  .hora input:checked + span { border: 2px solid #fff; background: #1c1c1c; }
+  .esqueleto { min-height: var(--tactil); border-radius: var(--radio); background: #1a1a1a; }
+  .nota { font-size: 0.8125rem; margin-top: 12px; }
+  .campos { display: flex; flex-direction: column; gap: 18px; }
+  .trampa { position: absolute; left: -9999px; }
+  .privacidad { font-size: 0.75rem; }
+  .resumen div { display: flex; justify-content: space-between; gap: var(--e-2); padding-block: 14px; border-bottom: 1px solid var(--linea); }
+  .resumen dt { color: var(--gris); }
+  .resumen dd { text-align: right; font-weight: 600; }
+  .reserva__botones { display: flex; gap: 12px; position: sticky; bottom: 0; padding-block: 12px; background: var(--negro); }
+  .reserva__botones [data-next] { flex: 1; }
+  .hecho { display: flex; flex-direction: column; align-items: flex-start; gap: var(--e-2); }
+  .hecho__check { width: 56px; height: 56px; border-radius: 28px; border: 2px solid #fff; display: flex; align-items: center; justify-content: center; }
+  .codigo { width: 100%; padding: 20px; border: 1px solid var(--linea); border-radius: var(--radio); }
+  .codigo__valor { font-size: 2.25rem; font-weight: 800; letter-spacing: 0.12em; }
+</style>

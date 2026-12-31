@@ -1,0 +1,152 @@
+---
+// "Hoy": cifras del día, agenda por barbero, pendientes y actividad reciente.
+import PanelLayout from '../../layouts/PanelLayout.astro';
+import StatusActions from '../../components/panel/StatusActions.astro';
+import { appointmentsOn, barbersForStaff, kpis, recentActivity, searchAppointments, summarize } from '../../lib/repositories/panel';
+import { getHours } from '../../lib/repositories/catalog';
+import { addDays, day, limaDate, limaMinutes, shortDay, soles, time, waLink, STATUS_LABEL, SOURCE_LABEL } from '../../lib/format';
+
+const staff = Astro.locals.staff!;
+const db = Astro.locals.db!;
+const today = limaDate();
+const date = /^\d{4}-\d{2}-\d{2}$/.test(Astro.url.searchParams.get('fecha') ?? '') ? Astro.url.searchParams.get('fecha')! : today;
+
+const [appts, barbers, activity, hours, week, blocks] = await Promise.all([
+  appointmentsOn(db, date),
+  barbersForStaff(db),
+  recentActivity(db, 8),
+  getHours(db),
+  searchAppointments(db, { from: addDays(today, -6), to: today }),
+  db.select<{ id: string; barber_id: string | null; starts_at: string; ends_at: string; reason: string | null; kind: string }>('time_off', {
+    filters: [['starts_at', 'lt', new Date(`${addDays(date, 1)}T00:00:00-05:00`).toISOString()], ['ends_at', 'gt', new Date(`${date}T00:00:00-05:00`).toISOString()]],
+  }),
+]);
+const k = kpis(appts);
+const stats = summarize(week);
+const visibleBarbers = barbers.filter((b) => b.is_active && (staff.canViewAll || b.id === staff.barberId));
+const pending = appts.filter((a) => a.status === 'pending');
+
+// Rango de la agenda: del horario más temprano al más tardío de ese día
+const iso = ((new Date(`${date}T12:00:00-05:00`).getUTCDay() + 6) % 7) + 1;
+const todays = hours.filter((h) => h.weekday === iso);
+const startH = todays.length ? Math.min(...todays.map((h) => Number(h.opens_at.slice(0, 2)))) : 11;
+const endH = todays.length ? Math.max(...todays.map((h) => Math.ceil(Number(h.closes_at.slice(0, 2)) + Number(h.closes_at.slice(3, 5)) / 60))) : 21;
+const PX = 80;
+const top = (iso: string) => ((limaMinutes(iso) - startH * 60) * PX) / 60;
+const hourMarks = Array.from({ length: endH - startH + 1 }, (_, i) => startH + i);
+const nowTop = date === today ? top(new Date().toISOString()) : null;
+const height = (endH - startH) * PX;
+const label = (h: number) => `${h % 12 === 0 ? 12 : h % 12} ${h >= 12 ? 'pm' : 'am'}`;
+const dayBlocks = (barberId: string) => blocks.filter((b) => b.barber_id === barberId || b.barber_id === null);
+const clamp = (v: number) => Math.max(0, Math.min(height, v));
+const shortWhen = (iso: string) => `${shortDay(iso)}, ${time(iso)}`;
+---
+<PanelLayout title="Hoy" active="hoy" live>
+  <div class="cabeza">
+    <div>
+      <p class="secundario fecha-cabeza">{day(`${date}T12:00:00-05:00`)}{date === today && ` · ahora ${time(new Date())}`}</p>
+      <h1>{date === today ? 'Hoy en el local' : 'Agenda del día'}</h1>
+    </div>
+    <div class="cabeza__acciones">
+      <a class="btn btn--borde" href={`/panel?fecha=${addDays(date, -1)}`} aria-label="Día anterior">←</a>
+      {date !== today && <a class="btn btn--borde" href="/panel">Hoy</a>}
+      <a class="btn btn--borde" href={`/panel?fecha=${addDays(date, 1)}`} aria-label="Día siguiente">→</a>
+      <a class="btn btn--borde" href="/panel/bloqueos">Bloquear horario</a>
+      <a class="btn" href={`/panel/nueva-cita?fecha=${date}`}>Registrar cita en el local</a>
+    </div>
+  </div>
+
+  <div data-live-region style="display: flex; flex-direction: column; gap: 20px">
+    <div class="cifras">
+      <div class="tarjeta cifra"><p>Citas del día</p><p>{k.total}</p></div>
+      <div class={`tarjeta cifra ${k.pending ? 'cifra--alerta' : ''}`}><p>Por confirmar</p><p>{k.pending}</p></div>
+      <div class="tarjeta cifra"><p>Completadas</p><p>{k.completed}</p></div>
+      <div class="tarjeta cifra"><p>Ingresos estimados</p><p>{soles(k.revenueCents)}</p></div>
+    </div>
+
+    <div class="fila">
+      <section class="tarjeta grande" aria-labelledby="t-agenda">
+        <h2 id="t-agenda">Agenda {staff.canViewAll ? 'del local' : 'de ' + (visibleBarbers[0]?.display_name ?? '')}</h2>
+        {visibleBarbers.length === 0 ? <p class="vacio">No hay barberos activos para mostrar.</p> : (
+          <div class="tabla-caja">
+            <div class="agenda" style={`grid-template-columns: 56px repeat(${visibleBarbers.length}, minmax(200px, 1fr))`}>
+              <div></div>
+              {visibleBarbers.map((b) => <p style="font-weight: 700; padding: 8px 0">{b.display_name}</p>)}
+              <div class="agenda__horas" style={`height: ${height}px`} aria-hidden="true">
+                {hourMarks.slice(0, -1).map((h) => <p class="agenda__hora" style={`top: ${(h - startH) * PX}px`}>{label(h)}</p>)}
+              </div>
+              {visibleBarbers.map((b) => (
+                <div class="agenda__col" style={`height: ${height}px`}>
+                  {hourMarks.map((h) => <div class="agenda__linea" style={`top: ${(h - startH) * PX}px`} aria-hidden="true"></div>)}
+                  {dayBlocks(b.id).map((bl) => {
+                    const t = clamp(top(bl.starts_at)); const bot = clamp(top(bl.ends_at));
+                    return <div class="cita cita--bloqueo" style={`top: ${t}px; height: ${Math.max(18, bot - t - 4)}px`}><strong>{bl.reason ?? 'Bloqueado'}</strong></div>;
+                  })}
+                  {appts.filter((a) => a.barber_id === b.id && a.status !== 'cancelled').map((a) => (
+                    <a class={`cita cita--${a.status}`} href={`/panel/reservas?q=${a.public_code}&desde=${date}&hasta=${date}`} style={`top: ${top(a.starts_at)}px; height: ${(a.duration_min * PX) / 60 - 4}px`}>
+                      <strong>{time(a.starts_at)} · {a.customer_name}</strong>
+                      {a.duration_min >= 45 && <span>{a.service_name} · {STATUS_LABEL[a.status]}</span>}
+                      <span class="solo-lector">{a.duration_min < 45 && `${a.service_name}, ${STATUS_LABEL[a.status]}`}</span>
+                    </a>
+                  ))}
+                  {nowTop !== null && nowTop >= 0 && nowTop <= height && <div class="agenda__ahora" style={`top: ${nowTop}px`} aria-hidden="true"></div>}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
+      <div class="chica">
+        <section class="tarjeta" aria-labelledby="t-pend">
+          <h2 id="t-pend">Por confirmar</h2>
+          {pending.length === 0 ? <p class="secundario">No hay reservas pendientes este día.</p> : pending.map((a) => (
+            <div class="lista-item">
+              <p><strong>{a.customer_name}</strong></p>
+              <p>{a.service_name} con {a.barber_name}, {time(a.starts_at)} · {SOURCE_LABEL[a.source]}</p>
+              <div style="margin-top: 10px"><StatusActions id={a.id} status={a.status} back={Astro.url.pathname + Astro.url.search} wa={waLink(a.customer_phone, `Hola ${a.customer_name.split(' ')[0]}, te escribimos de Magnate Barber Studio por tu reserva`)} /></div>
+            </div>
+          ))}
+        </section>
+        <section class="tarjeta" aria-labelledby="t-act">
+          <h2 id="t-act">Actividad reciente</h2>
+          {activity.length === 0 ? <p class="secundario">Todavía no hay movimientos.</p> : (
+            <ul style="list-style: none">
+              {activity.map((e) => (
+                <li class="lista-item" style="display: flex; gap: 12px; font-size: 0.875rem">
+                  <span class="secundario" style="min-width: 64px">{time(e.created_at)}</span>
+                  <span>{e.event === 'created'
+                    ? `${e.actor_name ?? e.customer_name} ${e.actor_name ? 'registró' : 'reservó'} ${e.service_name} con ${e.barber_name} (${shortWhen(e.starts_at)})`
+                    : e.event === 'status_changed'
+                      ? `${e.actor_name ?? e.customer_name} pasó a ${STATUS_LABEL[e.to_status ?? ''] ?? e.to_status} la cita de ${e.customer_name}`
+                      : `${e.actor_name ?? 'Alguien'} reprogramó la cita de ${e.customer_name}`}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+    </div>
+
+    <div class="fila">
+      <section class="tarjeta grande" aria-labelledby="t-serv">
+        <h2 id="t-serv">Servicios más pedidos (últimos 7 días)</h2>
+        <div class="tabla-caja"><table class="tabla">
+          <thead><tr><th scope="col">Servicio</th><th scope="col" class="num">Citas</th><th scope="col" class="num">Ingresos estimados</th></tr></thead>
+          <tbody>{stats.services.map((s) => <tr><td>{s.name}</td><td class="num">{s.count}</td><td class="num">{soles(s.cents)}</td></tr>)}</tbody>
+        </table></div>
+      </section>
+      <section class="tarjeta chica" aria-labelledby="t-barb" style="display: block">
+        <h2 id="t-barb">Por barbero (últimos 7 días)</h2>
+        <div class="tabla-caja"><table class="tabla">
+          <thead><tr><th scope="col">Barbero</th><th scope="col" class="num">Completadas</th><th scope="col" class="num">No asistió</th><th scope="col" class="num">Ingresos</th></tr></thead>
+          <tbody>{stats.barbers.map((b) => <tr><td>{b.name}</td><td class="num">{b.completed}</td><td class="num">{b.noShow}</td><td class="num">{soles(b.cents)}</td></tr>)}</tbody>
+        </table></div>
+      </section>
+    </div>
+  </div>
+</PanelLayout>
+
+<style>
+  .fecha-cabeza::first-letter { text-transform: uppercase; }
+</style>

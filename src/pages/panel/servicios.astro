@@ -1,0 +1,36 @@
+---
+// Servicios y precios (solo admin). Cambiar un precio no altera las citas ya
+// tomadas: cada cita guarda el precio con el que se reservó.
+import PanelLayout from '../../layouts/PanelLayout.astro';
+import { servicesForStaff } from '../../lib/repositories/panel';
+
+if (Astro.locals.staff!.role !== 'admin') return Astro.redirect('/panel?error=FORBIDDEN');
+const services = await servicesForStaff(Astro.locals.db!);
+---
+<PanelLayout title="Servicios y precios" active="servicios">
+  <div class="cabeza"><h1>Servicios y precios</h1></div>
+  <p class="secundario" style="max-width: 64ch">Los cambios se ven en la web en menos de un minuto. Las citas ya reservadas conservan el precio con el que se tomaron.</p>
+
+  {services.map((s) => (
+    <form class="tarjeta formulario" method="post" action="/api/panel/admin" aria-label={`Editar ${s.name}`}>
+      <input type="hidden" name="action" value="save-service" /><input type="hidden" name="id" value={s.id} />
+      <div class="campo ancho"><label for={`n-${s.id}`}>Nombre</label><input id={`n-${s.id}`} name="name" value={s.name} minlength="2" maxlength="80" required /></div>
+      <div class="campo"><label for={`d-${s.id}`}>Duración (min)</label><input id={`d-${s.id}`} name="duration" type="number" min="5" max="480" step="5" value={s.duration_min} required /></div>
+      <div class="campo"><label for={`p-${s.id}`}>Precio (S/)</label><input id={`p-${s.id}`} name="price" inputmode="decimal" pattern="\d+([.,]\d{1,2})?" value={String(s.price_cents / 100)} required /></div>
+      <div class="campo"><label for={`o-${s.id}`}>Orden en la carta</label><input id={`o-${s.id}`} name="order" type="number" min="0" max="99" value={s.sort_order} /></div>
+      <label class="casilla"><input type="checkbox" name="active" checked={s.is_active} /> Visible en la web</label>
+      <div class="campo ancho"><label for={`x-${s.id}`}>Descripción interna</label><input id={`x-${s.id}`} name="description" value={s.description ?? ''} maxlength="400" /></div>
+      <div class="ancho"><button class="btn btn--claro" type="submit">Guardar</button></div>
+    </form>
+  ))}
+
+  <form class="tarjeta formulario" method="post" action="/api/panel/admin" aria-labelledby="t-nuevo-s">
+    <h2 id="t-nuevo-s" class="ancho">Agregar servicio</h2>
+    <input type="hidden" name="action" value="create-service" />
+    <div class="campo ancho"><label for="ns-n">Nombre</label><input id="ns-n" name="name" minlength="2" maxlength="80" required /></div>
+    <div class="campo"><label for="ns-d">Duración (min)</label><input id="ns-d" name="duration" type="number" min="5" max="480" step="5" value="60" required /></div>
+    <div class="campo"><label for="ns-p">Precio (S/)</label><input id="ns-p" name="price" inputmode="decimal" pattern="\d+([.,]\d{1,2})?" required /></div>
+    <div class="ancho"><button class="btn" type="submit">Agregar servicio</button></div>
+    <p class="ancho secundario" style="font-size: .8125rem">Al agregarlo, se asigna a todos los barberos activos.</p>
+  </form>
+</PanelLayout>

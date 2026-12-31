@@ -1,0 +1,21 @@
+---
+// Botones de cambio de estado de una cita. Cada botón es un formulario:
+// funciona sin JavaScript y la base de datos valida la transición.
+import { NEXT_ACTIONS } from '../../lib/repositories/panel';
+interface Props { id: string; status: string; back: string; wa?: string | null }
+const { id, status, back, wa } = Astro.props;
+const actions = NEXT_ACTIONS[status] ?? [];
+---
+{(actions.length > 0 || wa) && (
+  <div class="acciones">
+    {actions.map((a) => (
+      <form method="post" action="/api/panel/estado">
+        <input type="hidden" name="id" value={id} />
+        <input type="hidden" name="status" value={a.to} />
+        <input type="hidden" name="back" value={back} />
+        <button class={`btn ${a.primary ? 'btn--claro' : 'btn--borde'}`} type="submit" data-confirm={a.to === 'cancelled' ? '¿Cancelar esta cita? El horario quedará libre.' : undefined}>{a.label}</button>
+      </form>
+    ))}
+    {wa && <a class="btn btn--borde" href={wa} target="_blank" rel="noopener noreferrer">WhatsApp<span class="solo-lector"> del cliente (se abre en una pestaña nueva)</span></a>}
+  </div>
+)}

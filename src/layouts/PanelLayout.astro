@@ -1,0 +1,69 @@
+---
+// Plantilla del panel: menú lateral según el rol, avisos y actualización en vivo.
+import '../styles/global.css';
+import '../styles/panel.css';
+import { PUBLIC_APP_MODE, PUBLIC_SUPABASE_URL, PUBLIC_SUPABASE_ANON_KEY } from 'astro:env/client';
+import { messageFor } from '../lib/errors';
+import { isLocalDriver } from '../lib/db';
+
+interface Props { title: string; active: string; live?: boolean }
+const { title, active, live = false } = Astro.props;
+const staff = Astro.locals.staff!;
+const isAdmin = staff.role === 'admin';
+const ok = Astro.url.searchParams.get('ok');
+const error = Astro.url.searchParams.get('error');
+
+const nav = [
+  { href: '/panel', key: 'hoy', label: 'Hoy' },
+  { href: '/panel/reservas', key: 'reservas', label: 'Reservas' },
+  { href: '/panel/nueva-cita', key: 'nueva', label: 'Registrar cita' },
+  { href: '/panel/bloqueos', key: 'bloqueos', label: 'Bloqueos y descansos' },
+  ...(isAdmin ? [
+    { href: '/panel/servicios', key: 'servicios', label: 'Servicios y precios' },
+    { href: '/panel/promociones', key: 'promociones', label: 'Promociones' },
+    { href: '/panel/barberos', key: 'barberos', label: 'Barberos y horarios' },
+    { href: '/panel/configuracion', key: 'config', label: 'Configuración' },
+  ] : []),
+];
+const realtime = live && !isLocalDriver && PUBLIC_SUPABASE_URL && PUBLIC_SUPABASE_ANON_KEY;
+---
+<!doctype html>
+<html lang="es-PE">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>{title} · Panel Magnate</title>
+  <link rel="icon" href="/favicon.png" type="image/png" />
+</head>
+<body class="panel">
+  <a class="saltar" href="#contenido">Saltar al contenido</a>
+  <div class="panel__marco">
+    <aside class="lateral">
+      <a class="lateral__marca" href="/panel">
+        <img src="/logo-m.webp" alt="" width="36" height="30" />
+        <span><strong>MAGNATE</strong><small>{isAdmin ? 'Administración' : 'Panel del barbero'}</small></span>
+      </a>
+      <nav aria-label="Secciones del panel">
+        {nav.map((n) => <a href={n.href} aria-current={n.key === active ? 'page' : undefined}>{n.label}</a>)}
+      </nav>
+      <div class="lateral__usuario">
+        <p>{staff.fullName}</p>
+        <form method="post" action="/api/auth/logout"><button class="btn btn--borde" type="submit">Cerrar sesión</button></form>
+      </div>
+    </aside>
+    <main id="contenido" class="panel__contenido">
+      {PUBLIC_APP_MODE !== 'production' && <p class="banda-demo panel__demo">Versión de demostración: clientes y citas ficticios</p>}
+      {ok && <p class="aviso aviso--ok" role="status"><strong>Listo.</strong> {ok}</p>}
+      {error && <p class="aviso aviso--error" role="alert"><strong>No se pudo completar.</strong> {messageFor(error)}</p>}
+      <slot />
+      {live && <p class="vivo" data-live hidden role="status"><span aria-hidden="true"></span><span data-live-text>Se actualiza en vivo</span></p>}
+    </main>
+  </div>
+  {live && <div hidden data-live-config data-mode={realtime ? 'realtime' : 'poll'} data-url={realtime ? PUBLIC_SUPABASE_URL : ''} data-key={realtime ? PUBLIC_SUPABASE_ANON_KEY : ''}></div>}
+  <script>
+    import { initLive } from '../scripts/live';
+    initLive();
+  </script>
+</body>
+</html>

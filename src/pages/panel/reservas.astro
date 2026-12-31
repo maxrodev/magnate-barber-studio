@@ -1,0 +1,66 @@
+---
+// Reservas: búsqueda y filtros. Por defecto, de hoy a 7 días adelante.
+import PanelLayout from '../../layouts/PanelLayout.astro';
+import StatusActions from '../../components/panel/StatusActions.astro';
+import { barbersForStaff, searchAppointments } from '../../lib/repositories/panel';
+import { addDays, limaDate, phoneDisplay, shortDay, soles, time, waLink, STATUS_LABEL, SOURCE_LABEL } from '../../lib/format';
+
+const db = Astro.locals.db!;
+const staff = Astro.locals.staff!;
+const p = Astro.url.searchParams;
+const isDate = (v: string | null) => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const today = limaDate();
+const from = isDate(p.get('desde')) ? p.get('desde')! : today;
+const to = isDate(p.get('hasta')) ? p.get('hasta')! : addDays(today, 7);
+const barber = /^[0-9a-f-]{36}$/.test(p.get('barbero') ?? '') ? p.get('barbero')! : '';
+const status = Object.keys(STATUS_LABEL).includes(p.get('estado') ?? '') ? p.get('estado')! : '';
+const q = (p.get('q') ?? '').slice(0, 40);
+
+const [rows, barbers] = await Promise.all([
+  searchAppointments(db, { from, to: to < from ? from : to, barber: barber || undefined, status: status || undefined, q }),
+  barbersForStaff(db),
+]);
+const back = Astro.url.pathname + Astro.url.search;
+---
+<PanelLayout title="Reservas" active="reservas" live>
+  <div class="cabeza"><h1>Reservas</h1><a class="btn" href="/panel/nueva-cita">Registrar cita en el local</a></div>
+
+  <form class="tarjeta filtros" method="get" role="search" aria-label="Filtrar reservas">
+    <div class="campo"><label for="f-q">Buscar</label><input id="f-q" name="q" value={q} placeholder="Nombre, celular o código" /></div>
+    <div class="campo"><label for="f-desde">Desde</label><input id="f-desde" name="desde" type="date" value={from} /></div>
+    <div class="campo"><label for="f-hasta">Hasta</label><input id="f-hasta" name="hasta" type="date" value={to} /></div>
+    {staff.canViewAll && (
+      <div class="campo"><label for="f-barbero">Barbero</label>
+        <select id="f-barbero" name="barbero"><option value="">Todos</option>{barbers.map((b) => <option value={b.id} selected={b.id === barber}>{b.display_name}</option>)}</select></div>
+    )}
+    <div class="campo"><label for="f-estado">Estado</label>
+      <select id="f-estado" name="estado"><option value="">Todos</option>{Object.entries(STATUS_LABEL).map(([k, v]) => <option value={k} selected={k === status}>{v}</option>)}</select></div>
+    <button class="btn btn--claro" type="submit">Filtrar</button>
+    <a class="enlace" href="/panel/reservas">Limpiar</a>
+  </form>
+
+  <section class="tarjeta" data-live-region aria-labelledby="t-res">
+    <h2 id="t-res">{rows.length} {rows.length === 1 ? 'reserva' : 'reservas'}</h2>
+    {rows.length === 0 ? <p class="vacio">No hay reservas con estos filtros. Prueba ampliar las fechas.</p> : (
+      <div class="tabla-caja">
+        <table class="tabla">
+          <thead><tr><th scope="col">Fecha y hora</th><th scope="col">Cliente</th><th scope="col">Servicio</th>{staff.canViewAll && <th scope="col">Barbero</th>}<th scope="col">Estado</th><th scope="col">Origen</th><th scope="col" class="num">Precio</th><th scope="col">Acciones</th></tr></thead>
+          <tbody>
+            {rows.map((a) => (
+              <tr>
+                <td class="mayuscula" style="white-space: nowrap">{shortDay(a.starts_at)}<br /><strong>{time(a.starts_at)}</strong></td>
+                <td>{a.customer_name}<br /><span class="secundario">{phoneDisplay(a.customer_phone)} · {a.public_code}</span>{a.customer_note && <><br /><span class="secundario">“{a.customer_note}”</span></>}</td>
+                <td>{a.service_name}</td>
+                {staff.canViewAll && <td>{a.barber_name}</td>}
+                <td><span class={`estado estado--${a.status}`}>{STATUS_LABEL[a.status]}</span></td>
+                <td class="secundario">{SOURCE_LABEL[a.source]}</td>
+                <td class="num">{soles(a.price_cents)}</td>
+                <td><StatusActions id={a.id} status={a.status} back={back} wa={waLink(a.customer_phone, `Hola ${a.customer_name.split(' ')[0]}, te escribimos de Magnate Barber Studio por tu reserva`)} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )}
+  </section>
+</PanelLayout>

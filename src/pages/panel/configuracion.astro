@@ -1,0 +1,58 @@
+---
+// Configuración del negocio (solo admin): contacto, reglas de reserva y horario del local.
+import PanelLayout from '../../layouts/PanelLayout.astro';
+import { WEEKDAYS } from '../../lib/format';
+
+if (Astro.locals.staff!.role !== 'admin') return Astro.redirect('/panel?error=FORBIDDEN');
+const db = Astro.locals.db!;
+const [[s], hours] = await Promise.all([
+  db.select<Record<string, unknown>>('business_settings'),
+  db.select<{ weekday: number; opens_at: string; closes_at: string }>('business_hours', { order: [['weekday', 'asc']] }),
+]);
+const h = (d: number) => hours.find((x) => x.weekday === d);
+const v = (k: string) => (s[k] ?? '') as string;
+---
+<PanelLayout title="Configuración" active="config">
+  <div class="cabeza"><h1>Configuración</h1></div>
+
+  <form class="tarjeta formulario" method="post" action="/api/panel/admin" aria-labelledby="t-contacto">
+    <h2 id="t-contacto" class="ancho">Datos del negocio</h2>
+    <input type="hidden" name="action" value="save-contact" />
+    <div class="campo ancho"><label for="s-dir">Dirección</label><input id="s-dir" name="address" value={v('address')} maxlength="160" required /></div>
+    <div class="campo"><label for="s-dist">Distrito o zona</label><input id="s-dist" name="district" value={v('district')} maxlength="60" /></div>
+    <div class="campo"><label for="s-wa">WhatsApp</label><input id="s-wa" name="whatsapp" value={v('whatsapp_phone')} inputmode="tel" placeholder="+519XXXXXXXX" /></div>
+    <div class="campo"><label for="s-mail">Correo</label><input id="s-mail" name="email" type="email" value={v('email')} /></div>
+    <div class="campo"><label for="s-fb">Facebook (URL)</label><input id="s-fb" name="facebook" type="url" value={v('facebook_url')} /></div>
+    <div class="campo"><label for="s-ig">Instagram (URL)</label><input id="s-ig" name="instagram" type="url" value={v('instagram_url')} placeholder="Pendiente de confirmar" /></div>
+    <div class="campo"><label for="s-tt">TikTok (URL)</label><input id="s-tt" name="tiktok" type="url" value={v('tiktok_url')} placeholder="Pendiente de confirmar" /></div>
+    <div class="ancho"><button class="btn btn--claro" type="submit">Guardar datos</button></div>
+  </form>
+
+  <form class="tarjeta formulario" method="post" action="/api/panel/admin" aria-labelledby="t-reglas">
+    <h2 id="t-reglas" class="ancho">Reglas de reserva</h2>
+    <input type="hidden" name="action" value="save-rules" />
+    <div class="campo"><label for="r-int">Horarios cada (min)</label><input id="r-int" name="slot_interval_min" type="number" min="5" max="120" step="5" value={String(s.slot_interval_min)} /></div>
+    <div class="campo"><label for="r-buf">Separación entre citas (min)</label><input id="r-buf" name="buffer_min" type="number" min="0" max="60" step="5" value={String(s.buffer_min)} /></div>
+    <div class="campo"><label for="r-ant">Anticipación mínima para reservar (min)</label><input id="r-ant" name="min_notice_min" type="number" min="0" max="10080" value={String(s.min_notice_min)} /></div>
+    <div class="campo"><label for="r-max">Días hacia adelante</label><input id="r-max" name="max_advance_days" type="number" min="1" max="365" value={String(s.max_advance_days)} /></div>
+    <div class="campo"><label for="r-can">Cancelar en línea hasta (min antes)</label><input id="r-can" name="cancel_notice_min" type="number" min="0" max="10080" value={String(s.cancel_notice_min)} /></div>
+    <div class="campo"><label for="r-act">Reservas activas por celular</label><input id="r-act" name="max_active_per_customer" type="number" min="1" max="10" value={String(s.max_active_per_customer)} /></div>
+    <label class="casilla ancho"><input type="checkbox" name="auto_confirm_online" checked={!!s.auto_confirm_online} /> Confirmar solas las reservas web (si no, llegan como pendientes)</label>
+    <div class="ancho"><button class="btn btn--claro" type="submit">Guardar reglas</button></div>
+  </form>
+
+  <form class="tarjeta" method="post" action="/api/panel/admin" aria-labelledby="t-horario">
+    <h2 id="t-horario">Horario del local</h2>
+    <input type="hidden" name="action" value="save-hours" />
+    <div class="tabla-caja"><table class="tabla">
+      <thead><tr><th scope="col">Día</th><th scope="col">Abre</th><th scope="col">Desde</th><th scope="col">Hasta</th></tr></thead>
+      <tbody>{[1, 2, 3, 4, 5, 6, 7].map((d) => (
+        <tr><th scope="row" style="text-align: left; font-weight: 500; color: #fff">{WEEKDAYS[d]}</th>
+          <td><label class="casilla"><input type="checkbox" name={`on${d}`} checked={!!h(d)} /><span class="solo-lector">Abre el {WEEKDAYS[d]}</span></label></td>
+          <td><input aria-label={`${WEEKDAYS[d]}, abre`} type="time" step="300" name={`from${d}`} value={h(d)?.opens_at.slice(0, 5) ?? '14:00'} style="min-height: 40px; background: var(--negro-3); border: 1px solid #4a4a4a; border-radius: 6px; padding: 0 8px" /></td>
+          <td><input aria-label={`${WEEKDAYS[d]}, cierra`} type="time" step="300" name={`to${d}`} value={h(d)?.closes_at.slice(0, 5) ?? '20:30'} style="min-height: 40px; background: var(--negro-3); border: 1px solid #4a4a4a; border-radius: 6px; padding: 0 8px" /></td></tr>
+      ))}</tbody>
+    </table></div>
+    <button class="btn btn--claro" type="submit" style="margin-top: 12px">Guardar horario</button>
+  </form>
+</PanelLayout>
