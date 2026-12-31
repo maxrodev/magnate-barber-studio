@@ -101,3 +101,7 @@ El comando exacto de despliegue con el adaptador 15 se verificará en la Fase 8;
 ## Pendiente de confirmar con el dueño
 
 Precios vigentes, lista completa de servicios, si el rojo es parte de la marca, fotos reales con permiso, Instagram y TikTok, detalles del curso, política de reservas (confirmación, anticipación y cancelación) y si se pueden mostrar sus opiniones de Facebook.
+
+## Uso de IA
+
+Este proyecto se desarrolló con asistencia de Claude (Anthropic) para la investigación, la arquitectura, el diseño, el código y las pruebas. Todo el código se revisó y se probó: 17 pruebas de base de datos, 12 de navegador y mediciones con Lighthouse.
